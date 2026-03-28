@@ -1,0 +1,294 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Multi-Tenant Factory ────────────────────────────────────
+
+model Factory {
+  id          String   @id @default(uuid())
+  name        String
+  factoryCode String   @unique
+  logoUrl     String?
+  address     String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  departments  Department[]
+  employees    Employee[]
+  ideas        Idea[]
+  campaigns    Campaign[]
+  subscription Subscription?
+  chatMessages ChatMessage[]
+  mapAreas     InnovationMapArea[]
+  helpArticles HelpArticle[]
+
+  @@map("factories")
+}
+
+model Department {
+  id        String @id @default(uuid())
+  name      String
+  color     String @default("#6366F1")
+  factoryId String
+
+  factory   Factory    @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+  employees Employee[]
+  ideas     Idea[]
+
+  @@unique([factoryId, name])
+  @@map("departments")
+}
+
+// ─── Employees & Auth ────────────────────────────────────────
+
+model Employee {
+  id           String   @id @default(uuid())
+  fullName     String
+  phone        String
+  jobTitle     String
+  employeeCode String
+  role         UserRole @default(EMPLOYEE)
+  avatarUrl    String?
+  factoryId    String
+  departmentId String
+  isActive     Boolean  @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  factory    Factory      @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+  department Department   @relation(fields: [departmentId], references: [id])
+  ideas      Idea[]       @relation("SubmittedIdeas")
+  reviewed   Idea[]       @relation("ReviewedIdeas")
+  campaigns  Campaign[]   @relation("CampaignCreator")
+  messages   ChatMessage[]
+
+  @@unique([factoryId, phone])
+  @@unique([factoryId, employeeCode])
+  @@map("employees")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  FACTORY_ADMIN
+  MANAGER
+  EMPLOYEE
+}
+
+model VerificationCode {
+  id        String   @id @default(uuid())
+  phone     String
+  code      String
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([phone, code])
+  @@map("verification_codes")
+}
+
+// ─── Ideas ───────────────────────────────────────────────────
+
+model Idea {
+  id                  String     @id @default(uuid())
+  title               String
+  description         String
+  status              IdeaStatus @default(SUBMITTED)
+  mediaUrls           String[]
+  estimatedSavings    Float?
+  actualSavings       Float?
+  implementationNotes String?
+  duplicateOfId       String?
+  similarIdeaIds      String[]
+  factoryId           String
+  departmentId        String
+  submittedById       String
+  reviewedById        String?
+  campaignId          String?
+  reviewedAt          DateTime?
+  completedAt         DateTime?
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  factory      Factory        @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+  department   Department     @relation(fields: [departmentId], references: [id])
+  submittedBy  Employee       @relation("SubmittedIdeas", fields: [submittedById], references: [id])
+  reviewedBy   Employee?      @relation("ReviewedIdeas", fields: [reviewedById], references: [id])
+  campaign     Campaign?      @relation(fields: [campaignId], references: [id])
+  roi          ROICalculation?
+  statusHistory IdeaStatusLog[]
+
+  @@index([factoryId, status])
+  @@index([factoryId, departmentId])
+  @@index([factoryId, submittedById])
+  @@map("ideas")
+}
+
+enum IdeaStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  IN_IMPLEMENTATION
+  COMPLETED
+}
+
+model IdeaStatusLog {
+  id        String     @id @default(uuid())
+  ideaId    String
+  status    IdeaStatus
+  changedBy String
+  note      String?
+  createdAt DateTime   @default(now())
+
+  idea Idea @relation(fields: [ideaId], references: [id], onDelete: Cascade)
+
+  @@map("idea_status_logs")
+}
+
+model ROICalculation {
+  id                    String   @id @default(uuid())
+  ideaId                String   @unique
+  timeSavedHours        Float
+  materialSavings       Float
+  energySavings         Float
+  laborCostPerHour      Float    @default(25)
+  materialCostUnit      Float    @default(1)
+  energyCostUnit        Float    @default(0.12)
+  estimatedYearlySavings Float
+  currency              String   @default("USD")
+  calculatedAt          DateTime @default(now())
+
+  idea Idea @relation(fields: [ideaId], references: [id], onDelete: Cascade)
+
+  @@map("roi_calculations")
+}
+
+// ─── Campaigns ───────────────────────────────────────────────
+
+model Campaign {
+  id          String         @id @default(uuid())
+  title       String
+  description String
+  status      CampaignStatus @default(DRAFT)
+  startDate   DateTime
+  endDate     DateTime
+  targetIdeas Int
+  tags        String[]
+  factoryId   String
+  createdById String
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  factory   Factory  @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+  createdBy Employee @relation("CampaignCreator", fields: [createdById], references: [id])
+  ideas     Idea[]
+
+  @@map("campaigns")
+}
+
+enum CampaignStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+// ─── Chat ────────────────────────────────────────────────────
+
+model ChatMessage {
+  id              String          @id @default(uuid())
+  content         String
+  type            ChatMessageType @default(TEXT)
+  mediaUrl        String?
+  convertedIdeaId String?
+  senderId        String
+  factoryId       String
+  createdAt       DateTime        @default(now())
+
+  sender  Employee @relation(fields: [senderId], references: [id])
+  factory Factory  @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+
+  @@index([factoryId, createdAt])
+  @@map("chat_messages")
+}
+
+enum ChatMessageType {
+  TEXT
+  IMAGE
+  IDEA_SUBMISSION
+  PROBLEM_REPORT
+}
+
+// ─── Innovation Map ──────────────────────────────────────────
+
+model InnovationMapArea {
+  id           String @id @default(uuid())
+  name         String
+  factoryId    String
+  coordX       Float
+  coordY       Float
+  coordWidth   Float
+  coordHeight  Float
+  ideaCount    Int    @default(0)
+  totalSavings Float  @default(0)
+  heatLevel    Int    @default(0) // 0-100
+
+  factory Factory @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+
+  @@unique([factoryId, name])
+  @@map("innovation_map_areas")
+}
+
+// ─── Subscription ────────────────────────────────────────────
+
+model Subscription {
+  id           String             @id @default(uuid())
+  factoryId    String             @unique
+  tier         SubscriptionTier   @default(BASIC)
+  status       SubscriptionStatus @default(TRIAL)
+  monthlyPrice Float
+  startDate    DateTime           @default(now())
+  endDate      DateTime
+  autoRenew    Boolean            @default(true)
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  factory Factory @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+enum SubscriptionTier {
+  BASIC
+  ADVANCED
+  PREMIUM
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  TRIAL
+}
+
+// ─── Help Center ─────────────────────────────────────────────
+
+model HelpArticle {
+  id        String            @id @default(uuid())
+  title     String
+  content   String
+  category  String
+  tier      SubscriptionTier?
+  order     Int               @default(0)
+  factoryId String?
+
+  factory Factory? @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+
+  @@map("help_articles")
+}
